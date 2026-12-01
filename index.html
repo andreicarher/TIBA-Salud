@@ -324,7 +324,7 @@
 
     <div class="sec">
       <div class="eyebrow">Geografía</div>
-      <div class="sec-head"><h2 class="sec-title">Top estados</h2><span class="sec-meta">Top 5 por ventas netas del periodo, comparado contra el periodo anterior de la misma duración</span></div>
+      <div class="sec-head"><h2 class="sec-title">Top estados</h2><span class="sec-meta">Top 5 por ventas netas del periodo, comparado contra el periodo anterior de la misma duración. Sin productos de regalo</span></div>
       <div class="panel" id="topEstados"></div>
     </div>
 
@@ -499,7 +499,7 @@
         <div class="pager" id="pgMarcas"></div>
       </div>
     </div>
-    <p class="note">Las ventas por producto reparten los descuentos del pedido entre sus productos. La suma puede diferir unos pesos de las ventas netas del Resumen por redondeo.</p>
+    <p class="note">No incluye productos de regalo (TIBA Gym Bag y Membresía Fitpass): lo que Shopify les asigna al repartir el descuento del pedido se reasigna a los productos pagados del mismo pedido. Las ventas por producto reparten los descuentos del pedido entre sus productos. La suma puede diferir unos pesos de las ventas netas del Resumen por redondeo.</p>
   </section>
   <!-- ===================== WEB (GA4) ===================== -->
   <section class="stack" data-panel="web" role="tabpanel" hidden>
@@ -596,6 +596,13 @@ const OBJECTIVES = {
 };
 
 const PAGE_SIZE = 15;
+
+// Productos que se entregan como regalo por monto de compra (no son venta propia).
+// Se excluyen de los rankings y tablas de productos y de las unidades vendidas.
+// El monto que Shopify les asigna al repartir el descuento del pedido se reasigna
+// proporcionalmente a los productos pagados del mismo pedido, así las ventas netas no cambian.
+// Se comparan por nombre, sin importar mayúsculas ni acentos.
+const GIFT_PRODUCTS = ['TIBA Gym Bag', 'Membresía Fitpass 10 Pack Pro'];
 
 // Campañas de Meta que NO son de ventas en la tienda (Amazon, awareness de distribuidores).
 // No suman a la inversión total, MER, ROAS ni CAC; se reportan aparte en el Resumen.
@@ -1151,9 +1158,21 @@ function renderTopEstados(S, oc, op, range){
   const c = agg(oc), p = agg(op);
   rankList('topEstados', range, [...c.values()].sort((a, b) => b.net - a.net).slice(0, 5).map(r => ({ ...r, prev:p.get(r.name)?.net ?? 0 })), 'pedidos');
 }
+const GIFT_KEYS = () => GIFT_PRODUCTS.map(g => normTxt(g).trim());
+const isGift = title => GIFT_KEYS().includes(normTxt(title).trim());
+// Productos pagados de un pedido, con el monto de los regalos repartido entre ellos.
+function paidItems(o){
+  const items = o.items || [];
+  const paid = items.filter(it => !isGift(it.title));
+  const giftNet = items.filter(it => isGift(it.title)).reduce((a, it) => a + it.net, 0);
+  if(!giftNet || !paid.length) return paid;
+  const base = paid.reduce((a, it) => a + it.net, 0);
+  return paid.map(it => ({ ...it, net:it.net + (base ? giftNet * it.net / base : giftNet / paid.length) }));
+}
+
 function renderTopProductos(oc, op, range){
   if(!oc){ document.getElementById('topProductos').innerHTML = '<p class="empty">Sin datos de Shopify.</p>'; return; }
-  const agg = (orders) => { const m = new Map(); orders.forEach(o => o.items.forEach(it => { const a = m.get(it.product_id) || { name:it.title, net:0, count:0 }; a.net += it.net; a.count += it.qty; m.set(it.product_id, a); })); return m; };
+  const agg = (orders) => { const m = new Map(); orders.forEach(o => paidItems(o).forEach(it => { const a = m.get(it.product_id) || { name:it.title, net:0, count:0 }; a.net += it.net; a.count += it.qty; m.set(it.product_id, a); })); return m; };
   const c = agg(oc), p = agg(op);
   rankList('topProductos', range, [...c.entries()].sort((a, b) => b[1].net - a[1].net).slice(0, 5).map(([id, r]) => ({ ...r, prev:p.get(id)?.net ?? 0 })), 'unidades', true);
 }
@@ -1698,7 +1717,7 @@ function renderProductos(S, range){
   const prods = new Map();
   cur.forEach(o => {
     const seen = new Set();
-    o.items.forEach(it => {
+    paidItems(o).forEach(it => {
       const p = prods.get(it.product_id) || { title:it.title, type:it.type, vendor:it.vendor, units:0, orders:0, net:0 };
       p.units += it.qty; p.net += it.net; if(!seen.has(it.product_id)){ p.orders++; seen.add(it.product_id); }
       prods.set(it.product_id, p);
@@ -1707,7 +1726,7 @@ function renderProductos(S, range){
   const list = [...prods.values()];
   const totalNet = list.reduce((a, p) => a + p.net, 0), units = list.reduce((a, p) => a + p.units, 0);
   list.forEach(p => p.share = div(p.net, totalNet));
-  const prevUnits = prev.reduce((a, o) => a + o.items.reduce((b, it) => b + it.qty, 0), 0);
+  const prevUnits = prev.reduce((a, o) => a + paidItems(o).reduce((b, it) => b + it.qty, 0), 0);
 
   kpiCards('kpisProductos', [
     { label:'Unidades vendidas', value:int(units), delta:deltaPct(units, prevUnits) },
