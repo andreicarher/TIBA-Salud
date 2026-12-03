@@ -115,6 +115,8 @@
   .sec-head{ display:flex; justify-content:space-between; align-items:flex-end; gap:1rem; flex-wrap:wrap; margin:.15rem 0 .9rem; }
   .sec-title{ font-size:1.25rem; font-weight:600; color:var(--marino); margin:0; }
   .sec-meta{ font-size:.75rem; color:var(--texto-suave); text-align:right; max-width:360px; }
+  .kgrid.kgrid6{ grid-template-columns:repeat(6,minmax(0,1fr)); }
+  .kgrid.kgrid6 .kcell .kvalue{ font-size:1.5rem; }
   .kgrid{ display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); background:var(--blanco); border:1px solid var(--borde); }
   .kcell{ padding:1rem 1.1rem 1.1rem; border-right:1px solid var(--borde); border-bottom:1px solid var(--borde); min-width:0; }
   .kcell .klabel{ font-size:.66rem; letter-spacing:.12em; text-transform:uppercase; color:var(--texto-suave); border-top:2px solid var(--marino); padding-top:.5rem; min-height:2.4em; }
@@ -227,9 +229,9 @@
   footer{ background:var(--carbon); color:var(--texto-claro); font-size:.78rem; }
   footer div{ max-width:1320px; margin:0 auto; padding:1rem 1.5rem; opacity:.75; }
 
-  @media (max-width:1100px){ .kpis, .kpis.k7{ grid-template-columns:repeat(3,minmax(0,1fr)); } .grid-21, .grid-2{ grid-template-columns:minmax(0,1fr); } .kgrid{ grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  @media (max-width:1100px){ .kpis, .kpis.k7{ grid-template-columns:repeat(3,minmax(0,1fr)); } .grid-21, .grid-2{ grid-template-columns:minmax(0,1fr); } .kgrid, .kgrid.kgrid6{ grid-template-columns:repeat(3,minmax(0,1fr)); } }
   @media (max-width:640px){
-    .kpis, .kpis.k7, .kgrid{ grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .kpis, .kpis.k7, .kgrid, .kgrid.kgrid6{ grid-template-columns:repeat(2,minmax(0,1fr)); }
     .ar, .tgrid{ grid-template-columns:minmax(0,1fr); }
     .sortby{ margin-left:0; }
     .kcell .kvalue{ font-size:1.35rem; }
@@ -281,12 +283,12 @@
     <div class="sec">
       <div class="eyebrow">KPIs</div>
       <div class="sec-head"><h2 class="sec-title">Indicadores clave</h2><span class="sec-meta" id="kpiMeta"></span></div>
-      <div class="kgrid" id="kpisResumen"></div>
+      <div class="kgrid kgrid6" id="kpisResumen"></div>
     </div>
 
     <div class="sec">
       <div class="eyebrow">Fuera del embudo de ventas</div>
-      <div class="sec-head"><h2 class="sec-title">Campañas de Amazon y distribuidores</h2><span class="sec-meta">Meta Ads · no suman a la inversión total, MER, ROAS ni CAC · activas desde el 12 nov 2026</span></div>
+      <div class="sec-head"><h2 class="sec-title">Campañas de Amazon y distribuidores</h2><span class="sec-meta">Meta Ads · campañas con AMAZON o DISTRIBUIDORES en el nombre · no suman a la inversión total, MER, ROAS ni CAC</span></div>
       <div class="panel" id="nonSales"></div>
     </div>
 
@@ -296,7 +298,7 @@
       <div class="panel">
         <div class="notice" id="semanalNotice" hidden style="margin-bottom:1rem"></div>
         <div class="chart-box" style="height:380px"><canvas id="chartSemanal" aria-label="Inversión, ventas, valor de ventas, ROAS y CAC por semana"></canvas></div>
-        <p class="note">Haz clic en una métrica de la leyenda para ocultarla o mostrarla. Ventas = pedidos de Shopify. Valor de ventas = ventas netas (sin IVA ni envío). ROAS = valor de ventas ÷ inversión. CAC = inversión ÷ clientes nuevos.</p>
+        <p class="note">Haz clic en una métrica de la leyenda para ocultarla o mostrarla. Ventas = pedidos de Shopify. Valor de ventas = ventas netas (sin IVA ni envío). ROAS = valor de ventas ÷ inversión. CAC de adquisición = inversión en Meta prospección y retargeting más Google Ads ÷ clientes nuevos (sin campañas de tráfico, awareness, Amazon ni distribuidores).</p>
         <div class="table-wrap" style="margin-top:1rem"><table class="table-plain" id="tblSemanal"></table></div>
       </div>
     </div>
@@ -609,7 +611,9 @@ const GIFT_PRODUCTS = ['TIBA Gym Bag', 'Membresía Fitpass 10 Pack Pro'];
 // Se comparan por nombre exacto (sin importar mayúsculas). Iniciaron el 12 nov 2026.
 const NON_SALES_CAMPAIGNS = ['RO_MX_SAL_PRO_AMAZON', 'RO_MX_AWA_BRA_DISTRIBUIDORES'];
 const NON_SALES_SINCE = '2026-11-12';
-const isNonSales = name => NON_SALES_CAMPAIGNS.some(c => c.toLowerCase() === String(name || '').trim().toLowerCase());
+// Además de los nombres exactos, cualquier campaña cuyo nombre contenga estas palabras (p. ej. RO_MX_SAL_PRO_AMAZON_CW).
+const NON_SALES_KEYWORDS = ['AMAZON', 'DISTRIBUIDORES'];
+const isNonSales = name => { const n = String(name || '').trim().toUpperCase(); return NON_SALES_CAMPAIGNS.some(c => c.toUpperCase() === n) || NON_SALES_KEYWORDS.some(k => n.includes(k)); };
 
 // Brandbook 2026: cada fórmula y complemento tiene su color ("Black" de su paleta).
 // Se usa como punto identificador junto al nombre del producto. El orden importa (lo más específico primero).
@@ -943,20 +947,29 @@ function renderResumen(S, range){
   notice('resumenNotice', msgs.join('<br>'));
   document.getElementById('kpiMeta').textContent = `${range.start} → ${range.end}`;
 
-  // ---- KPIs (10)
+  const aqC = acqSpendOf(S, range), aqP = acqSpendOf(S, prev);
+  // ---- KPIs (12)
   const K = (label, c, p, fmt, opts = {}) => ({ label, value:fmt(c), delta:kDelta(c, p, fmt, opts.lower, opts.neutral), hero:opts.hero, split:opts.split });
   const items = [
     K('Gasto total (Meta + Google)', spC, spP, money, { neutral:true, split:nonSalesNote(S, range) }),
     K('Ventas totales (Shopify)', sc?.total, sp?.total, money),
     K('Ventas netas', sc?.net, sp?.net, money),
+    K('MER', sc ? div(sc.total, spC) : null, sp ? div(sp.total, spP) : null, x2),
+    K('ROAS blended', sc ? div(sc.net, spC) : null, sp ? div(sp.net, spP) : null, x2, { hero:true }),
+    K('Pedidos totales', sc?.orders, sp?.orders, int),
+    K('CAC de adquisición', sc && aqC.total ? div(aqC.total, sc.newCustomers) : null, sp && aqP.total ? div(aqP.total, sp.newCustomers) : null, money, { lower:true,
+      split:`Inversión de adquisición ${money(aqC.total)} (Meta prospección + retargeting ${money(aqC.meta)} · Google ${money(aqC.google)}) ÷ clientes nuevos` }),
+    K('Clientes totales', sc?.customers, sp?.customers, int, { split:sc ? `${int(sc.newCustomers)} nuevos · ${int(sc.returningCustomers)} recurrentes` : '' }),
+    K('Costo por cliente', sc ? div(spC, sc.customers) : null, sp ? div(spP, sp.customers) : null, money, { lower:true, split:'Gasto total ÷ clientes totales' }),
+  ];
+  // Fila 2: clientes y costo de adquirirlos
+  const it = Object.fromEntries(items.map(k => [k.label, k]));
+  items.length = 0;
+  items.push(it['Gasto total (Meta + Google)'], it['Ventas totales (Shopify)'], it['Ventas netas'], it['MER'], it['ROAS blended'], it['Pedidos totales'],
     K('Clientes nuevos', sc?.newCustomers, sp?.newCustomers, int),
     K('Valor de compras (clientes nuevos)', sc?.newValue, sp?.newValue, money),
     K('Ticket promedio (clientes nuevos)', sc?.newTicket, sp?.newTicket, money),
-    K('MER', sc ? div(sc.total, spC) : null, sp ? div(sp.total, spP) : null, x2),
-    K('ROAS blended', sc ? div(sc.net, spC) : null, sp ? div(sp.net, spP) : null, x2, { hero:true }),
-    K('CAC blended', sc ? div(spC, sc.newCustomers) : null, sp ? div(spP, sp.newCustomers) : null, money, { lower:true }),
-    K('Pedidos totales', sc?.orders, sp?.orders, int),
-  ];
+    it['CAC de adquisición'], it['Clientes totales'], it['Costo por cliente']);
   document.getElementById('kpisResumen').innerHTML = items.map(k => `
     <div class="kcell${k.hero ? ' hero' : ''}"><div class="klabel">${k.label}</div><div class="kvalue">${k.value}</div>${k.delta}${k.split ? `<div class="ksplit">${k.split}</div>` : ''}</div>`).join('');
 
@@ -964,10 +977,20 @@ function renderResumen(S, range){
   renderSemanal(S, range, oc);
   renderMensual(S.monthly);
   renderCruce(S, range, sc, mC, gC);
-  renderAdqRet(sc, sp, spC, spP);
+  renderAdqRet(sc, sp, aqC.total, aqP.total, spC, spP);
   renderTopEstados(S, oc, op, range);
   renderTopProductos(oc, op, range);
   renderFunnelResumen(S, sc);
+}
+
+// ---- Inversión de adquisición = Meta Prospecting + Meta Retargeting (campañas de ventas, sin Amazon/distribuidores)
+// + todo Google Ads. Quedan fuera las campañas de Meta "Sin clasificar" (tráfico, awareness).
+const ACQ_META_LABELS = ['Prospecting', 'Retargeting'];
+function isAcqRow(r){ return r.label !== undefined ? ACQ_META_LABELS.includes(r.label) : true; }
+function acqSpendOf(S, r){
+  const m = S.metaSalesRows ? inRange(S.metaSalesRows, r).filter(isAcqRow).reduce((a, x) => a + x.spend, 0) : 0;
+  const g = S.googleRows ? inRange(S.googleRows, r).filter(isAcqRow).reduce((a, x) => a + x.spend, 0) : 0;
+  return { meta:m, google:g, total:m + g };
 }
 
 // ---- Campañas fuera del embudo de ventas (no suman a inversión, MER, ROAS ni CAC)
@@ -1012,18 +1035,18 @@ function renderSemanal(S, range, oc){
   for(let d = range.start; d <= range.end; d = addDays(d, 1)){
     const k = weekStart(d);
     let w = weeks[weeks.length - 1];
-    if(!w || w.key !== k){ w = { key:k, from:d, to:d, days:0, spend:0, orders:0, value:0, newCust:new Set() }; weeks.push(w); }
+    if(!w || w.key !== k){ w = { key:k, from:d, to:d, days:0, spend:0, acq:0, orders:0, value:0, newCust:new Set() }; weeks.push(w); }
     w.to = d; w.days++;
   }
   const byKey = Object.fromEntries(weeks.map(w => [w.key, w]));
   const inR = d => d >= range.start && d <= range.end;
-  [...(S.metaSalesRows || []), ...(S.googleRows || [])].forEach(r => { if(inR(r.date)) byKey[weekStart(r.date)].spend += r.spend; });
+  [...(S.metaSalesRows || []), ...(S.googleRows || [])].forEach(r => { if(!inR(r.date)) return; const w = byKey[weekStart(r.date)]; w.spend += r.spend; if(isAcqRow(r)) w.acq += r.spend; });
   (oc || []).forEach(o => {
     const w = byKey[weekStart(o.date)]; if(!w) return;
     w.orders++; w.value += o.net;
     if(o.is_new) w.newCust.add(o.customer_id || `invitado:${o.id}`);
   });
-  weeks.forEach(w => { w.roas = oc ? div(w.value, w.spend) : null; w.cac = oc ? div(w.spend, w.newCust.size) : null; w.partial = w.days < 7; });
+  weeks.forEach(w => { w.roas = oc ? div(w.value, w.spend) : null; w.cac = oc ? div(w.acq, w.newCust.size) : null; w.partial = w.days < 7; });
 
   const fmtD = s => { const d = parseLocalDate(s); return `${d.getDate()} ${MESC[d.getMonth()]}`; };
   const label = w => w.from === w.to ? fmtD(w.from) : `${fmtD(w.from)} – ${fmtD(w.to)}`;
@@ -1037,7 +1060,7 @@ function renderSemanal(S, range, oc){
   charts.semanal = new Chart(document.getElementById('chartSemanal'), {
     data:{ labels:weeks.map(w => `${label(w)}${w.partial ? '*' : ''}`), datasets:[
       { type:'line', label:'ROAS', yAxisID:'yRoas', data:weeks.map(w => w.roas == null ? null : +w.roas.toFixed(2)), borderColor:css('--naranja'), backgroundColor:css('--naranja'), borderWidth:2.5, pointRadius:3, cubicInterpolationMode:'monotone', order:0 },
-      { type:'line', label:'CAC', yAxisID:'yCac', data:weeks.map(w => w.cac), borderColor:css('--acero'), backgroundColor:css('--acero'), borderWidth:2, borderDash:[6, 4], pointRadius:3, pointStyle:'rectRot', cubicInterpolationMode:'monotone', order:0 },
+      { type:'line', label:'CAC de adquisición', yAxisID:'yCac', data:weeks.map(w => w.cac), borderColor:css('--acero'), backgroundColor:css('--acero'), borderWidth:2, borderDash:[6, 4], pointRadius:3, pointStyle:'rectRot', cubicInterpolationMode:'monotone', order:0 },
       { type:'line', label:'Ventas (pedidos)', yAxisID:'yVentas', data:weeks.map(w => oc ? w.orders : null), borderColor:css('--c-ventas-n'), backgroundColor:css('--c-ventas-n'), borderWidth:2, borderDash:[2, 3], pointRadius:3, cubicInterpolationMode:'monotone', order:0 },
       { type:'bar', label:'Inversión', yAxisID:'y', data:weeks.map(w => w.spend), backgroundColor:css('--celeste'), borderRadius:2, order:1 },
       { type:'bar', label:'Valor de ventas', yAxisID:'y', data:weeks.map(w => oc ? w.value : null), backgroundColor:css('--marino'), borderRadius:2, order:1 },
@@ -1065,10 +1088,10 @@ function renderSemanal(S, range, oc){
   });
 
   // Tabla semanal con valores exactos
-  const tot = weeks.reduce((a, w) => { a.spend += w.spend; a.orders += w.orders; a.value += w.value; w.newCust.forEach(c => a.newCust.add(c)); return a; }, { spend:0, orders:0, value:0, newCust:new Set() });
-  const row = (lbl, w, cls = '') => `<tr class="${cls}"><td>${lbl}</td><td>${money(w.spend)}</td><td>${oc ? int(w.orders) : '—'}</td><td>${oc ? money(w.value) : '—'}</td><td>${oc ? xRoas(div(w.value, w.spend)) : '—'}</td><td>${oc ? money(div(w.spend, w.newCust.size)) : '—'}</td><td>${oc ? int(w.newCust.size) : '—'}</td></tr>`;
+  const tot = weeks.reduce((a, w) => { a.spend += w.spend; a.acq += w.acq; a.orders += w.orders; a.value += w.value; w.newCust.forEach(c => a.newCust.add(c)); return a; }, { spend:0, acq:0, orders:0, value:0, newCust:new Set() });
+  const row = (lbl, w, cls = '') => `<tr class="${cls}"><td>${lbl}</td><td>${money(w.spend)}</td><td>${oc ? int(w.orders) : '—'}</td><td>${oc ? money(w.value) : '—'}</td><td>${oc ? xRoas(div(w.value, w.spend)) : '—'}</td><td>${money(w.acq)}</td><td>${oc ? money(div(w.acq, w.newCust.size)) : '—'}</td><td>${oc ? int(w.newCust.size) : '—'}</td></tr>`;
   document.getElementById('tblSemanal').innerHTML = `
-    <thead><tr><th>Semana</th><th>Inversión</th><th>Ventas</th><th>Valor de ventas</th><th>ROAS</th><th>CAC</th><th>Clientes nuevos</th></tr></thead>
+    <thead><tr><th>Semana</th><th>Inversión</th><th>Ventas</th><th>Valor de ventas</th><th>ROAS</th><th>Inversión de adquisición</th><th>CAC de adquisición</th><th>Clientes nuevos</th></tr></thead>
     <tbody>${weeks.map(w => row(`${label(w)}${w.partial ? ' *' : ''}`, w)).join('')}${weeks.length > 1 ? row('Total del periodo', tot, 'total') : ''}</tbody>`;
 }
 
@@ -1129,17 +1152,18 @@ function renderCruce(S, range, sc, mC, gC){
 }
 
 // ---- Adquisición vs. Retención
-function renderAdqRet(sc, sp, spC, spP){
+function renderAdqRet(sc, sp, aqC, aqP, spC, spP){
   const M = (label, c, p, fmt, lower) => `<div class="metric"><div class="mlabel">${label}</div><div class="mvalue">${fmt(c)}</div>${kDelta(c, p, fmt, lower)}</div>`;
   document.getElementById('adqRet').innerHTML = `
     <div class="adq"><div class="eyebrow" style="margin-bottom:.4rem">Adquisición</div>
       ${M('Clientes nuevos', sc?.newCustomers, sp?.newCustomers, int)}
-      ${M('CAC blended', sc ? div(spC, sc.newCustomers) : null, sp ? div(spP, sp.newCustomers) : null, money, true)}
+      ${M('CAC de adquisición', sc ? div(aqC, sc.newCustomers) : null, sp ? div(aqP, sp.newCustomers) : null, money, true)}
       ${M('Ticket promedio (nuevos)', sc?.newTicket, sp?.newTicket, money)}
     </div>
     <div class="ret"><div class="eyebrow" style="margin-bottom:.4rem">Retención</div>
       ${M('Clientes recurrentes', sc?.returningCustomers, sp?.returningCustomers, int)}
       ${M('% de recompra', sc?.repurchaseRate, sp?.repurchaseRate, pct1)}
+      ${M('Costo por cliente (general)', sc ? div(spC, sc.customers) : null, sp ? div(spP, sp.customers) : null, money, true)}
       ${M('Ticket promedio (recurrentes)', sc?.retTicket, sp?.retTicket, money)}
     </div>`;
 }
@@ -1981,7 +2005,7 @@ showTab(location.hash.slice(1));
 function demoData(since, until, range){
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const metaCamps = [
-    ['1','Kit Quema y Reduce | Conversiones','OUTCOME_SALES'],['2','Kirei - Belleza Oct','OUTCOME_SALES'],['3','RTG carrito abandonado','OUTCOME_SALES'],
+    ['1','Kit Quema y Reduce | Conversiones','OUTCOME_SALES'],['2','RO_MX_SAL_PRO_NUEVOS CLIENTES','OUTCOME_SALES'],['3','RTG carrito abandonado','OUTCOME_SALES'],
     ['4','Scudo defensas','OUTCOME_SALES'],['5','Tráfico blog sueño','OUTCOME_TRAFFIC'],['6','Alcance marca','OUTCOME_AWARENESS'],
     ['7','Retargeting visitantes 30d','OUTCOME_SALES'],['11','RO_MX_SAL_PRO_AMAZON','OUTCOME_SALES'],['12','RO_MX_AWA_BRA_DISTRIBUIDORES','OUTCOME_AWARENESS'],['8','Video Pultsu','OUTCOME_ENGAGEMENT'],['9','Catálogo Advantage+','OUTCOME_SALES'],['10','Lead magnet guía','OUTCOME_LEADS'],
   ];
