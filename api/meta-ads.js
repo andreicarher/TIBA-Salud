@@ -2,6 +2,7 @@
 //   → filas diarias por campaña (con objective), sin agregar.
 // GET /api/meta-ads?view=monthly&since=...&until=...   → inversión por mes
 // GET /api/meta-ads?view=ads&since=...&until=...       → rendimiento por anuncio con miniatura
+// GET /api/meta-ads?view=segments&since=...&until=...  → inversión diaria por campaña y segmento de público (nuevo / interactuó / existente)
 // GET /api/meta-ads?view=campaign_totals&since=...&until=... → totales del rango por campaña (alcance y frecuencia reales)
 // GET /api/meta-ads?view=audiences&since=...&until=...
 //   → totales del rango por edad, género, dispositivo y plataforma.
@@ -104,6 +105,29 @@ async function fetchAccount(accountId, since, until, token) {
     account: { id: accountId, name: info.name, currency: info.currency, timezone: info.timezone_name },
     rows,
   };
+}
+
+// Inversión diaria por campaña y segmento de público de Meta (breakdown user_segment_key):
+// prospecting = público nuevo, engaged = interactuó pero no es cliente, existing = clientes existentes
+// (según la lista de clientes de la configuración de segmentos), uncategorized / unknown.
+async function fetchSegments(since, until, token) {
+  const rows = [];
+  for (const id of accountIds()) {
+    const params = new URLSearchParams({
+      level: "campaign", time_increment: "1", breakdowns: "user_segment_key", time_range: JSON.stringify({ since, until }),
+      fields: "campaign_id,campaign_name,spend,actions,action_values", use_unified_attribution_setting: "true", limit: "500", access_token: token,
+    });
+    let url = `${BASE}/${id}/insights?${params}`;
+    while (url) {
+      const json = await metaGet(url);
+      for (const r of json.data || []) rows.push({
+        date: r.date_start, campaign_id: r.campaign_id, campaign: r.campaign_name, segment: r.user_segment_key || "unknown",
+        spend: num(r.spend), purchases: pickAction(r.actions, ACTION_PRIORITY.purchases), purchase_value: pickAction(r.action_values, ACTION_PRIORITY.purchases),
+      });
+      url = json.paging?.next || null;
+    }
+  }
+  return { source: "meta", view: "segments", since, until, rows, fetchedAt: new Date().toISOString() };
 }
 
 // Totales del rango por campaña (sin segmentar por día), para tener alcance y frecuencia reales.
@@ -277,10 +301,14 @@ export default async function handler(req, res) {
     const token = process.env.META_ACCESS_TOKEN;
     if (!token) throw new Error("Falta META_ACCESS_TOKEN en las variables de entorno");
     const { since, until } = readRange(req.query);
-    const view = ["audiences", "monthly", "ads", "campaign_totals"].includes(req.query.view) ? req.query.view : "campaigns";
+    const view = ["audiences", "monthly", "ads", "campaign_totals", "segments"].includes(req.query.view) ? req.query.view : "campaigns";
     const key = `${view}_${since}_${until}`;
 
     let data = req.query.refresh === "1" ? null : cache.get(key);
+    if (!data && view === "segments") {
+      data = await fetchSegments(since, until, token);
+      cache.set(key, data);
+    }
     if (!data && view === "campaign_totals") {
       data = await fetchCampaignTotals(since, until, token);
       cache.set(key, data);
