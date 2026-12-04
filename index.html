@@ -298,7 +298,7 @@
       <div class="panel">
         <div class="notice" id="semanalNotice" hidden style="margin-bottom:1rem"></div>
         <div class="chart-box" style="height:380px"><canvas id="chartSemanal" aria-label="Inversión, ventas, valor de ventas, ROAS y CAC por semana"></canvas></div>
-        <p class="note">Haz clic en una métrica de la leyenda para ocultarla o mostrarla. Ventas = pedidos de Shopify. Valor de ventas = ventas netas (sin IVA ni envío). ROAS = valor de ventas ÷ inversión. CAC de adquisición = inversión en Meta prospección y retargeting más Google Ads ÷ clientes nuevos (sin campañas de tráfico, awareness, Amazon ni distribuidores).</p>
+        <p class="note">Haz clic en una métrica de la leyenda para ocultarla o mostrarla. Ventas = pedidos de Shopify. Valor de ventas = ventas netas (sin IVA ni envío). ROAS = valor de ventas ÷ inversión. CAC de adquisición = inversión para clientes nuevos ÷ clientes nuevos. La inversión de Meta sale de los segmentos de público de las campañas de prospección y retargeting (público nuevo + personas que interactuaron sin comprar), sin lo gastado en clientes existentes; se suma todo Google Ads. No incluye campañas de tráfico, awareness, Amazon ni distribuidores.</p>
         <div class="table-wrap" style="margin-top:1rem"><table class="table-plain" id="tblSemanal"></table></div>
       </div>
     </div>
@@ -799,6 +799,7 @@ async function loadAll(range){
     audiences: getJSON(`/api/meta-ads?view=audiences&${cur}`),
     ads: getJSON(`/api/meta-ads?view=ads&${cur}`),
     campTotals: getJSON(`/api/meta-ads?view=campaign_totals&${cur}`),
+    segments: getJSON(`/api/meta-ads?view=segments&${q}`),
     keywords: getJSON(`/api/google-ads?view=keywords&${cur}`),
     ga4: getJSON(`/api/ga4?${cur}`),
     checkouts: getJSON(`/api/shopify?view=checkouts&${cur}`),
@@ -958,7 +959,7 @@ function renderResumen(S, range){
     K('ROAS blended', sc ? div(sc.net, spC) : null, sp ? div(sp.net, spP) : null, x2, { hero:true }),
     K('Pedidos totales', sc?.orders, sp?.orders, int),
     K('CAC de adquisición', sc && aqC.total ? div(aqC.total, sc.newCustomers) : null, sp && aqP.total ? div(aqP.total, sp.newCustomers) : null, money, { lower:true,
-      split:`Inversión de adquisición ${money(aqC.total)} (Meta prospección + retargeting ${money(aqC.meta)} · Google ${money(aqC.google)}) ÷ clientes nuevos` }),
+      split:acqSplit(aqC) }),
     K('Clientes totales', sc?.customers, sp?.customers, int, { split:sc ? `${int(sc.newCustomers)} nuevos · ${int(sc.returningCustomers)} recurrentes` : '' }),
     K('Costo por cliente', sc ? div(spC, sc.customers) : null, sp ? div(spP, sp.customers) : null, money, { lower:true, split:'Gasto total ÷ clientes totales' }),
   ];
@@ -977,20 +978,37 @@ function renderResumen(S, range){
   renderSemanal(S, range, oc);
   renderMensual(S.monthly);
   renderCruce(S, range, sc, mC, gC);
-  renderAdqRet(sc, sp, aqC.total, aqP.total, spC, spP);
+  renderAdqRet(sc, sp, aqC, aqP, spC, spP);
   renderTopEstados(S, oc, op, range);
   renderTopProductos(oc, op, range);
   renderFunnelResumen(S, sc);
 }
 
-// ---- Inversión de adquisición = Meta Prospecting + Meta Retargeting (campañas de ventas, sin Amazon/distribuidores)
-// + todo Google Ads. Quedan fuera las campañas de Meta "Sin clasificar" (tráfico, awareness).
+// ---- Inversión de adquisición (campañas de ventas de Meta Prospecting + Retargeting, sin Amazon/distribuidores):
+// Meta separa la inversión por segmento de público (breakdown user_segment_key):
+//   prospecting = público nuevo · engaged = interactuó pero no ha comprado · existing = clientes existentes.
+// Adquisición = todo lo que NO se gastó en clientes existentes (prospecting + engaged + sin categoría), en
+// cualquier campaña de ventas, + todo Google Ads. La inversión en "existing" cuenta como retención.
+// Si la consulta de segmentos falla, se usa la regla anterior: campañas Prospecting + Retargeting completas.
 const ACQ_META_LABELS = ['Prospecting', 'Retargeting'];
 function isAcqRow(r){ return r.label !== undefined ? ACQ_META_LABELS.includes(r.label) : true; }
+const isAcqSeg = r => !r.nonSales && ACQ_META_LABELS.includes(r.label) && r.segment !== 'existing';
+const isRetSeg = r => !r.nonSales && ACQ_META_LABELS.includes(r.label) && r.segment === 'existing';
 function acqSpendOf(S, r){
-  const m = S.metaSalesRows ? inRange(S.metaSalesRows, r).filter(isAcqRow).reduce((a, x) => a + x.spend, 0) : 0;
-  const g = S.googleRows ? inRange(S.googleRows, r).filter(isAcqRow).reduce((a, x) => a + x.spend, 0) : 0;
-  return { meta:m, google:g, total:m + g };
+  const sum = rows => rows.reduce((a, x) => a + x.spend, 0);
+  const g = S.googleRows ? sum(inRange(S.googleRows, r)) : 0;
+  if(S.segRows){
+    const rows = inRange(S.segRows, r), seg = k => sum(rows.filter(x => isAcqSeg(x) && x.segment === k));
+    const m = sum(rows.filter(isAcqSeg));
+    return { bySegment:true, meta:m, google:g, total:m + g, prospecting:seg('prospecting'), engaged:seg('engaged'), existing:sum(rows.filter(isRetSeg)) };
+  }
+  const m = S.metaSalesRows ? sum(inRange(S.metaSalesRows, r).filter(isAcqRow)) : 0;
+  return { bySegment:false, meta:m, google:g, total:m + g };
+}
+function acqSplit(a){
+  return a.bySegment
+    ? `Inversión de adquisición ${money(a.total)}: Meta público nuevo ${money(a.prospecting)} + interactuó sin comprar ${money(a.engaged)} · Google ${money(a.google)}. Excluye ${money(a.existing)} de Meta en clientes existentes (retención) ÷ clientes nuevos`
+    : `Inversión de adquisición ${money(a.total)} (Meta prospección + retargeting ${money(a.meta)} · Google ${money(a.google)}) ÷ clientes nuevos`;
 }
 
 // ---- Campañas fuera del embudo de ventas (no suman a inversión, MER, ROAS ni CAC)
@@ -1040,7 +1058,8 @@ function renderSemanal(S, range, oc){
   }
   const byKey = Object.fromEntries(weeks.map(w => [w.key, w]));
   const inR = d => d >= range.start && d <= range.end;
-  [...(S.metaSalesRows || []), ...(S.googleRows || [])].forEach(r => { if(!inR(r.date)) return; const w = byKey[weekStart(r.date)]; w.spend += r.spend; if(isAcqRow(r)) w.acq += r.spend; });
+  [...(S.metaSalesRows || []), ...(S.googleRows || [])].forEach(r => { if(!inR(r.date)) return; const w = byKey[weekStart(r.date)]; w.spend += r.spend; if(r.label === undefined || !S.segRows && isAcqRow(r)) w.acq += r.spend; });
+  (S.segRows || []).forEach(r => { if(!inR(r.date) || !isAcqSeg(r)) return; const w = byKey[weekStart(r.date)]; if(w) w.acq += r.spend; });
   (oc || []).forEach(o => {
     const w = byKey[weekStart(o.date)]; if(!w) return;
     w.orders++; w.value += o.net;
@@ -1157,12 +1176,13 @@ function renderAdqRet(sc, sp, aqC, aqP, spC, spP){
   document.getElementById('adqRet').innerHTML = `
     <div class="adq"><div class="eyebrow" style="margin-bottom:.4rem">Adquisición</div>
       ${M('Clientes nuevos', sc?.newCustomers, sp?.newCustomers, int)}
-      ${M('CAC de adquisición', sc ? div(aqC, sc.newCustomers) : null, sp ? div(aqP, sp.newCustomers) : null, money, true)}
+      ${M('CAC de adquisición', sc ? div(aqC.total, sc.newCustomers) : null, sp ? div(aqP.total, sp.newCustomers) : null, money, true)}
       ${M('Ticket promedio (nuevos)', sc?.newTicket, sp?.newTicket, money)}
     </div>
     <div class="ret"><div class="eyebrow" style="margin-bottom:.4rem">Retención</div>
       ${M('Clientes recurrentes', sc?.returningCustomers, sp?.returningCustomers, int)}
       ${M('% de recompra', sc?.repurchaseRate, sp?.repurchaseRate, pct1)}
+      ${aqC.bySegment ? M('Inversión Meta en clientes existentes', aqC.existing, aqP.existing, money) : ''}
       ${M('Costo por cliente (general)', sc ? div(spC, sc.customers) : null, sp ? div(spP, sp.customers) : null, money, true)}
       ${M('Ticket promedio (recurrentes)', sc?.retTicket, sp?.retTicket, money)}
     </div>`;
@@ -1938,7 +1958,7 @@ async function refresh(){
   const d = await loadAll(range);
   if(seq !== loadSeq) return;   // llegó una respuesta vieja después de cambiar el rango
 
-  window.DATA = { ...window.DATA, campTotals:d.campTotals, shopify:d.shopify, meta:d.meta, google:d.google, audiences:d.audiences, ads:d.ads, keywords:d.keywords, ga4:d.ga4, checkouts:d.checkouts, monthly:d.monthly, errors:d.errors };
+  window.DATA = { ...window.DATA, campTotals:d.campTotals, segments:d.segments, shopify:d.shopify, meta:d.meta, google:d.google, audiences:d.audiences, ads:d.ads, keywords:d.keywords, ga4:d.ga4, checkouts:d.checkouts, monthly:d.monthly, errors:d.errors };
   STATE = {
     orders: d.shopify ? d.shopify.orders : null,
     geo: d.shopify ? d.shopify.geo : null,
@@ -1946,6 +1966,7 @@ async function refresh(){
     checkouts: d.checkouts || null,
     monthly: MONTHLY_DATA,
     metaRows: d.meta ? normMeta(d.meta.rows || []) : null,
+    segRows: d.segments ? (d.segments.rows || []).map(r => ({ ...r, campaign_id:String(r.campaign_id), label:campaignLabel(String(r.campaign_id), r.campaign), nonSales:isNonSales(r.campaign) })) : null,
     nonSalesTotals: d.campTotals ? (d.campTotals.rows || []).filter(r => isNonSales(r.campaign)) : null,
     googleRows: d.google ? normGoogle(d.google.rows || []) : null,
     audRows: d.audiences ? d.audiences.rows : null,
@@ -2069,7 +2090,12 @@ function demoData(since, until, range){
   const ns = metaRows.filter(r => isNonSales(r.campaign) && r.date >= range.start && r.date <= range.end);
   const campTotals = { rows:['RO_MX_SAL_PRO_AMAZON','RO_MX_AWA_BRA_DISTRIBUIDORES'].map(c => { const l = ns.filter(r => r.campaign === c); const sp = l.reduce((a, r) => a + r.spend, 0), im = l.reduce((a, r) => a + r.impressions, 0), cl = l.reduce((a, r) => a + r.link_clicks, 0);
     return { campaign:c, objective:c.includes('AWA') ? 'OUTCOME_AWARENESS' : 'OUTCOME_SALES', spend:sp, impressions:im, reach:Math.round(im / 2.1), frequency:2.1, link_clicks:cl, landing_page_views:Math.round(cl * 0.7) }; }) };
-  return { campTotals, shopify:{ orders, geo:true }, meta:{ rows:metaRows }, ads:{ rows:adsRows }, keywords:{ rows:kwRows }, google:{ rows:googleRows }, audiences:{ rows:audRows }, ga4, checkouts, monthly,
+  // Segmentos de público de ejemplo: cada fila de ventas se reparte en público nuevo / interactuó / existente
+  const segments = { rows:metaRows.filter(r => !isNonSales(r.campaign)).flatMap(r => {
+    const rtg = /RTG/i.test(r.campaign), sh = rtg ? { prospecting:0.38, engaged:0.28, existing:0.34 } : { prospecting:0.73, engaged:0.2, existing:0.07 };
+    return Object.entries(sh).map(([segment, f]) => ({ date:r.date, campaign_id:r.campaign_id, campaign:r.campaign, segment, spend:r.spend * f, purchases:0, purchase_value:0 }));
+  }) };
+  return { campTotals, segments, shopify:{ orders, geo:true }, meta:{ rows:metaRows }, ads:{ rows:adsRows }, keywords:{ rows:kwRows }, google:{ rows:googleRows }, audiences:{ rows:audRows }, ga4, checkouts, monthly,
     status:{ shopify:'ok', meta:'ok', google:'ok', audiences:'ok', ga4:'ok' }, errors:{} };
 }
 
